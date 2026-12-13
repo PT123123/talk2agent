@@ -205,7 +205,8 @@ if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/test_vad_asr.cpp AND ONNXRUNTIME_LIB)
     voice_agent_test_env(test_vad_asr)
     voice_agent_test_copy_rt(test_vad_asr)
     set_tests_properties(test_vad_asr PROPERTIES
-        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+        SKIP_RETURN_CODE 77)
     add_custom_command(TARGET test_vad_asr POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${SHERPA_ROOT}/lib/onnxruntime.dll"
@@ -221,7 +222,8 @@ if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/test_whisper.cpp AND ONNXRUNTIME_LIB)
     voice_agent_test_env(test_whisper)
     voice_agent_test_copy_rt(test_whisper)
     set_tests_properties(test_whisper PROPERTIES
-        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+        SKIP_RETURN_CODE 77)
     # 把正确的 ORT DLL 放到测试 exe 旁边，避免被 System32 里的旧版 onnxruntime.dll 抢先加载
     add_custom_command(TARGET test_whisper POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
@@ -238,7 +240,8 @@ if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/test_gpu_probe.cpp AND SHERPA_C_API_LIB)
     voice_agent_test_env(test_gpu_probe)
     voice_agent_test_copy_rt(test_gpu_probe)
     set_tests_properties(test_gpu_probe PROPERTIES
-        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+        SKIP_RETURN_CODE 77)
     # DirectML.dll 依赖系统内置 1.15.x；仅当 build 根目录存在时才拷贝（不拷贝旧版 1.13）
     if(EXISTS "${CMAKE_BINARY_DIR}/DirectML.dll")
         add_custom_command(TARGET test_gpu_probe POST_BUILD
@@ -257,7 +260,8 @@ if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/test_kokoro.cpp AND SHERPA_C_API_LIB)
     voice_agent_test_env(test_kokoro)
     voice_agent_test_copy_rt(test_kokoro)
     set_tests_properties(test_kokoro PROPERTIES
-        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+        SKIP_RETURN_CODE 77)
     add_custom_command(TARGET test_kokoro POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${SHERPA_ROOT}/lib/onnxruntime.dll"

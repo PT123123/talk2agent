@@ -53,6 +53,8 @@ public:
     // - 每个调用超时 timeout_ms（超时返回 "工具超时" 错误结果，不卡死）
     // - 共享 cancel：任一时刻 cancel 触发则剩余等待的调用直接返回被取消
     // - 返回与 calls 一一对应的结果
+    // - 超时/取消会通知该工具的专属令牌；handler 应定期检查它。无法及时响应的
+    //   handler 会在后台继续运行，可能在结果返回后才完成副作用。
     std::vector<ToolResult> execute_parallel(
         const std::vector<ToolCall>& calls,
         std::shared_ptr<CancelToken> cancel,

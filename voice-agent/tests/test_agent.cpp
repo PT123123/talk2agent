@@ -12,6 +12,7 @@
 #include "util/log.hpp"
 
 #include <cassert>
+#include <atomic>
 #include <chrono>
 #include <iostream>
 #include <thread>
@@ -115,17 +116,81 @@ void test_registry_and_tools() {
 void test_executor_timeout_and_cancel() {
     cout << "TEST executor timeout + cancel..." << endl;
     ToolRegistry r;
+    atomic<bool> worker_finished{false};
     r.register_tool("slow", "desc", json{{"type", "object"}},
-                    [](const json&, shared_ptr<CancelToken> ct) {
+                    [&worker_finished](const json&, shared_ptr<CancelToken> ct) {
                         this_thread::sleep_for(chrono::milliseconds(500));
                         (void)ct;
-                        return ToolResult{};
+                        worker_finished = true;
+                        ToolResult result;
+                        result.content = "finished";
+                        return result;
                     });
     ToolExecutor ex(r);
 
+    const auto started = chrono::steady_clock::now();
     auto res = ex.execute_one(ToolCall{"s1", "slow", "{}"}, nullptr, 60);
+    const auto elapsed = chrono::duration_cast<chrono::milliseconds>(
+        chrono::steady_clock::now() - started).count();
     assert(res.is_error);
     assert(res.content.find("timeout") != string::npos);
+    assert(res.call_id == "s1");
+    assert(elapsed < 300);  // Timeout must not wait for the 500 ms handler.
+    assert(!worker_finished.load());
+    for (int i = 0; i < 100 && !worker_finished.load(); ++i)
+        this_thread::sleep_for(chrono::milliseconds(10));
+    assert(worker_finished.load());  // Detached handler owns its state until it finishes.
+
+    atomic<bool> cancellation_observed{false};
+    r.register_tool("cooperative", "desc", json{{"type", "object"}},
+                    [&cancellation_observed](const json&, shared_ptr<CancelToken> ct) {
+                        while (!ct->cancelled()) this_thread::sleep_for(chrono::milliseconds(2));
+                        cancellation_observed = true;
+                        ToolResult result;
+                        result.content = "cancelled";
+                        return result;
+                    });
+    auto cancelled = ex.execute_one(ToolCall{"s2", "cooperative", "{}"}, nullptr, 60);
+    assert(cancelled.is_error && cancelled.content.find("timeout") != string::npos);
+    for (int i = 0; i < 100 && !cancellation_observed.load(); ++i)
+        this_thread::sleep_for(chrono::milliseconds(10));
+    assert(cancellation_observed.load());
+    cout << "  -> PASS" << endl;
+}
+
+void test_executor_parallel_captures_calls_by_value() {
+    cout << "TEST parallel tool calls preserve their inputs..." << endl;
+    ToolRegistry r;
+    r.register_tool("echo_index", "desc",
+                    json{{"type", "object"},
+                         {"properties", {{"index", {{"type", "integer"}}}}},
+                         {"required", json::array({"index"})}},
+                    [](const json& args, shared_ptr<CancelToken>) {
+                        ToolResult result;
+                        result.content = std::to_string(args.at("index").get<int>());
+                        return result;
+                    });
+    ToolExecutor ex(r);
+    vector<ToolCall> calls;
+    for (int i = 0; i < 12; ++i) {
+        calls.push_back(ToolCall{"call-" + std::to_string(i), "echo_index",
+                                 json{{"index", i}}.dump()});
+    }
+    auto results = ex.execute_parallel(calls, nullptr, 1000);
+    assert(results.size() == calls.size());
+    for (size_t i = 0; i < results.size(); ++i) {
+        assert(!results[i].is_error);
+        assert(results[i].call_id == calls[i].id);
+        assert(results[i].content == std::to_string(i));
+    }
+    auto cancel = make_shared<CancelToken>();
+    cancel->cancel();
+    auto cancelled = ex.execute_parallel(calls, cancel, 1000);
+    assert(cancelled.size() == calls.size());
+    for (size_t i = 0; i < cancelled.size(); ++i) {
+        assert(cancelled[i].is_error);
+        assert(cancelled[i].call_id == calls[i].id);
+    }
     cout << "  -> PASS" << endl;
 }
 
@@ -195,6 +260,7 @@ int main() {
     test_validate();
     test_registry_and_tools();
     test_executor_timeout_and_cancel();
+    test_executor_parallel_captures_calls_by_value();
     test_search_offline_safe();
     test_agent_loop();
     test_cancel_aborts();

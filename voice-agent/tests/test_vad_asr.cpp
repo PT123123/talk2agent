@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -52,6 +53,11 @@ int main(int argc, char** argv) {
         (argc > 2 && std::string(argv[2]) != "-") ? argv[2] : "models/vad/silero_vad.onnx";
     std::string asr_dir =
         (argc > 3 && std::string(argv[3]) != "-") ? argv[3] : "models/asr/whisper-tiny";
+
+    if (!std::filesystem::exists(asr_dir)) {
+        printf("SKIP: Whisper model directory not found: %s\n", asr_dir.c_str());
+        return 77;
+    }
 
     // 1) 加载语音
     std::vector<int16_t> pcm;

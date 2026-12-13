@@ -4,6 +4,7 @@
 #include "grammar.hpp"
 #include <chrono>
 #include <future>
+#include <thread>
 #include <set>
 
 namespace voice_agent {
@@ -88,31 +89,58 @@ ToolResult ToolExecutor::execute_one(const ToolCall& call, std::shared_ptr<Cance
         return res;
     }
 
-    auto fut = std::async(std::launch::async, [h, args, cancel]() {
-        return (*h)(args, cancel);
-    });
+    // A std::async future blocks in its destructor when its worker is still
+    // running. That turns the timeout below into a delayed error response.
+    // Copy the callable and inputs into a detached worker so returning on
+    // timeout/cancel does not wait for an uncooperative handler.
+    auto result = std::make_shared<std::promise<ToolResult>>();
+    auto fut = result->get_future();
+    auto worker_cancel = std::make_shared<CancelToken>();
+    const auto handler_copy = *h;
+    const auto call_id = call.id;
+    try {
+        std::thread([handler_copy, args = std::move(args), worker_cancel, result, call_id]() mutable {
+            try {
+                auto value = handler_copy(args, worker_cancel);
+                if (value.call_id.empty()) value.call_id = call_id;
+                result->set_value(std::move(value));
+            } catch (const std::exception& e) {
+                ToolResult error;
+                error.call_id = call_id;
+                error.is_error = true;
+                error.content = std::string("tool threw: ") + e.what();
+                result->set_value(std::move(error));
+            } catch (...) {
+                ToolResult error;
+                error.call_id = call_id;
+                error.is_error = true;
+                error.content = "tool threw an unknown exception";
+                result->set_value(std::move(error));
+            }
+        }).detach();
+    } catch (const std::exception& e) {
+        res.is_error = true;
+        res.content = std::string("failed to start tool worker: ") + e.what();
+        return res;
+    }
 
     // 轮询等待，期间监测取消
     auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
     while (std::chrono::steady_clock::now() < deadline) {
         if (cancel && cancel->cancelled()) {
+            worker_cancel->cancel();
             res.is_error = true;
             res.content = "cancelled";
             return res;
         }
         if (fut.wait_for(1ms) == std::future_status::ready) {
-            try {
-                return fut.get();
-            } catch (const std::exception& e) {
-                res.is_error = true;
-                res.content = std::string("tool threw: ") + e.what();
-                return res;
-            }
+            return fut.get();
         }
     }
 
     res.is_error = true;
     res.content = "tool timeout (> " + std::to_string(timeout_ms) + "ms)";
+    worker_cancel->cancel();
     LOG_WARN("Tool {} timed out", call.name);
     return res;
 }
@@ -125,15 +153,17 @@ std::vector<ToolResult> ToolExecutor::execute_parallel(
     std::vector<std::future<ToolResult>> futs;
     futs.reserve(calls.size());
     for (auto& call : calls) {
-        futs.push_back(std::async(std::launch::async, [this, &call, timeout_ms]() -> ToolResult {
-            return execute_one(call, nullptr, timeout_ms);
+        futs.push_back(std::async(std::launch::async, [this, call, cancel, timeout_ms]() -> ToolResult {
+            return execute_one(call, cancel, timeout_ms);
         }));
     }
 
     auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms + 50);
-    for (auto& f : futs) {
+    for (size_t i = 0; i < futs.size(); ++i) {
+        auto& f = futs[i];
         if (cancel && cancel->cancelled()) {
             ToolResult r;
+            r.call_id = calls[i].id;
             r.is_error = true;
             r.content = "cancelled";
             results.push_back(std::move(r));
@@ -145,12 +175,14 @@ std::vector<ToolResult> ToolExecutor::execute_parallel(
                 results.push_back(f.get());
             } catch (...) {
                 ToolResult r;
+                r.call_id = calls[i].id;
                 r.is_error = true;
                 r.content = "tool exception";
                 results.push_back(std::move(r));
             }
         } else {
             ToolResult r;
+            r.call_id = calls[i].id;
             r.is_error = true;
             r.content = "tool timeout";
             results.push_back(std::move(r));

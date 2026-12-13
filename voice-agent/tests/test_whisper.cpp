@@ -9,6 +9,7 @@
 #include <vector>
 #include <string>
 #include <cstring>
+#include <filesystem>
 
 using namespace voice_agent;
 
@@ -40,6 +41,11 @@ static bool load_wav(const std::string& path, std::vector<int16_t>& out, int& ra
 int main(int argc, char** argv) {
     const std::string dir = (argc > 1 && std::string(argv[1]) != "-")
                                 ? argv[1] : std::string("models/asr/whisper-tiny");
+
+    if (!std::filesystem::exists(dir)) {
+        printf("SKIP: Whisper model directory not found: %s\n", dir.c_str());
+        return 77;
+    }
 
     WhisperOnnx asr;
     if (!asr.load(dir)) {

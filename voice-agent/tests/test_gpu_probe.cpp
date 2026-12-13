@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -52,6 +53,14 @@ int main(int argc, char** argv) {
     std::string provider = argc > 4 ? argv[4] : "dml";
     std::string wav_path = argc > 5 ? argv[5] : "tests/audio/voice_sample.wav";
     std::string llm_path = argc > 6 ? argv[6] : "models/llm/qwen2.5-1.5b-instruct-q4_k_m.gguf";
+
+    if (!std::filesystem::exists(asr_dir) || !std::filesystem::exists(tts_dir) ||
+        !std::filesystem::exists(llm_path)) {
+        printf("SKIP: GPU probe model assets are incomplete (ASR=%s, TTS=%s, LLM=%s)\n",
+               asr_dir.c_str(), tts_dir.c_str(), llm_path.c_str());
+        return 77;
+    }
+
     // force=1 → 强制 TTS 走 DirectML（绕过 Intel 回退），验证当前版本是否还崩溃
     if (argc > 7 && std::string(argv[7]) == "force") {
         printf("[C] VA_FORCE_TTS_DML=1 (force DirectML for Kokoro)\n");
