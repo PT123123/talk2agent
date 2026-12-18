@@ -63,3 +63,5 @@ voice-agent/data/
 **/*.exe
 **/*.o
 **/*.a
+# AI 工具本机目录
+/.trae/
